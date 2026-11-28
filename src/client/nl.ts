@@ -646,7 +646,6 @@ export const NL: Record<string, string> = {
  "Start choosing": "Begin met kiezen",
  "See the choices": "Bekijk de keuzes",
  "Remove": "Verwijderen",
- "If someone has dropped out, {0}, the team lead, can go on without them.": "Als iemand is afgehaakt, kan {0}, de teamleider, zonder hen verder.",
  "Waiting for the others: {0} of {1} are ready.": "Wachten op de anderen: {0} van {1} zijn klaar.",
  "Everyone votes on what to do about it. The majority decides.": "Iedereen stemt over wat jullie eraan doen. De meerderheid beslist.",
  "At the Split the vote was tied, so the player with the fewest pins decided: {0}.": "Bij de Split was de stemming gelijk, dus besliste de speler met de minste kegels: {0}.",

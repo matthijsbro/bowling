@@ -90,11 +90,9 @@ function account(u: Ui) {
 const kick = (i: number) => `<button data-act="kick" data-i="${i}"><small>${t('Remove')}</small></button>`;
 /** Online, the lead can go on when someone is away or slow. */
 const hurry = (u: Ui) => (u.mode === 'online' && u.room?.you === u.room?.lead ? `<button data-act="hurry">${t('Go on without the others')}</button>` : '');
-/** What you see once you are done and the others are not: who you are waiting for, and who can go on without them. */
-const waiting = (g: View, u: Ui, line = 'Your vote is in. Waiting for the others: {0} of {1} have voted.') => {
-  const lead = u.room?.members[u.room.lead]?.name;
-  return `<p>${t(line, g.voted?.length ?? 1, g.players.length)}</p>${hurry(u) || (lead ? `<p><small>${t('If someone has dropped out, {0}, the team lead, can go on without them.', esc(lead))}</small></p>` : '')}`;
-};
+/** What you see once you are done and the others are not; the team lead also gets the button to go on. */
+const waiting = (g: View, u: Ui, line = 'Your vote is in. Waiting for the others: {0} of {1} have voted.') =>
+  `<p>${t(line, g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}`;
 
 function lobby(u: Ui) {
   const r = u.room!, host = r.you === r.lead;
@@ -166,7 +164,7 @@ function split(g: View, u: Ui) {
 function bowlStrip(g: View, u: Ui) {
   const c = cardOf(g), b = g.bowl[u.me], lane = b?.lane;
   // the strip ignores taps and fades, so the lead's button sits apart from it
-  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div><div class="hurry">${hurry(u) || `<span class="chip">${t('If someone has dropped out, {0}, the team lead, can go on without them.', esc(u.room?.members[u.room.lead]?.name ?? ''))}</span>`}</div>`;
+  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div>${hurry(u) ? `<div class="hurry">${hurry(u)}</div>` : ''}`;
   const bits = [tie(g), multi(g) && u.mode === 'pass' ? t('{0} bowls.', nameOf(g, u.me)) : '',
     t(c.options.find((o) => o.id === (g.decision ?? g.votes[u.me]))?.effect ?? (c.kind === 'plain' ? c.text : '')),
     t(lane?.ball === 'wobble' ? 'You have a wobbly ball: it swerves left and right.' : lane?.ball === 'perfect' ? 'You have a perfect ball: it steers itself towards the pins.' : ''),

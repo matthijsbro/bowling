@@ -14,6 +14,16 @@ It is a PWA: it runs in the browser on phones and computers and can be installed
 | Passing one device round | No | 2 to 6 names. Votes are private: the screen says who to hand it to. |
 | Each on their own phone | Yes | Start a team, others join by its six-character id or by scanning the QR code. |
 
+### Playing as a team, each on their own phone
+
+- Every step waits until every player is done: the dilemma vote, the vote at a Split, bowling, and reading the frame's result ("Next frame").
+- A vote is decided by the majority. On a tie, the player with the fewest pins decides, but only from among the players who voted for one of the tied choices. If several of them have equally few pins, luck picks one. A short message then says who decided.
+- One player is the **team lead**: the player who made the team, or, if they are offline, the first player in the team who is online. The team lead:
+  - starts games and can wipe the board the alley remembers for the team;
+  - can **go on without the others** at every step once they are done themselves, so the game can continue when someone drops out. In a vote, players who have not voted count as voting with the majority of those who did. In bowling, they keep the pins they have knocked down so far;
+  - can **remove players** from the team, but only between games (in the lobby or on the end screen). A removed player cannot rejoin from the same device.
+- A reload, for instance when the app updates itself, takes you straight back into your team's game.
+
 Accounts are optional and have no password: you get a six-digit code by email. An account keeps your games and remembered rules across devices.
 
 Quick game: 5 frames. Full game: 10 frames, plus an eleventh with bumpers if nobody shrugged at a Split.
