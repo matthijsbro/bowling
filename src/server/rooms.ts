@@ -49,7 +49,7 @@ function view(g: Game, pid: string): View {
 
 /** The lead is the first player online: normally whoever made the team, so a game never waits on someone who left. */
 const leadOf = (r: Room) => r.members.findIndex((m) => m.sock);
-const KICKED = 'The lead has taken you off this team.';
+const KICKED = 'The team lead has taken you off this team.';
 
 function broadcast(r: Room) {
   save(r);

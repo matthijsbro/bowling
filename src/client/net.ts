@@ -9,6 +9,9 @@ let sock: WebSocket | null = null, rejoin: Out | null = null, wanted = false;
 let onRoom: (r: Room) => void = () => {}, onError: (msg: string) => void = () => {};
 
 // a random secret kept on this device: it is what lets you back into your seat after a reconnect
+// the team this tab is in, so a reload (for instance after an update) goes back to it; a new visit does not
+const team = (v?: string | null) => { try { if (v === null) sessionStorage.removeItem('sd.team'); else if (v) sessionStorage.setItem('sd.team', v); return sessionStorage.getItem('sd.team') ?? ''; } catch { return ''; } };
+export const lastTeam = () => team();
 export const token = () => {
   try { return (localStorage['sd.token'] ??= crypto.randomUUID()); } catch { return crypto.randomUUID(); }
 };
@@ -36,11 +39,12 @@ function open() {
     const msg = JSON.parse(m.data);
     if (msg.t === 'room') {
       rejoin = { t: 'join', team: msg.team, name: msg.members[msg.you].name, token: token() }; // after a drop, come back to the same seat
+      team(msg.team);
       onRoom(msg);
-    } else if (msg.t === 'error') onError(msg.msg);
+    } else if (msg.t === 'error') { team(null); onError(msg.msg); } // the next room message sets it again
   };
   // busy (1013): wait longer before trying again. Closed for flooding (1008): stop.
   sock.onclose = (e) => { if (e.code === 1008) wanted = false; if (wanted && rejoin) setTimeout(open, e.code === 1013 ? 15000 : 2000); };
 }
 export const send = (msg: Out) => { if (sock?.readyState === WebSocket.OPEN) sock.send(JSON.stringify(msg)); };
-export function leave() { wanted = false; send({ t: 'leave' }); sock?.close(); sock = null; }
+export function leave() { wanted = false; team(null); send({ t: 'leave' }); sock?.close(); sock = null; }

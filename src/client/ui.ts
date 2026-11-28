@@ -90,7 +90,11 @@ function account(u: Ui) {
 const kick = (i: number) => `<button data-act="kick" data-i="${i}"><small>${t('Remove')}</small></button>`;
 /** Online, the lead can go on when someone is away or slow. */
 const hurry = (u: Ui) => (u.mode === 'online' && u.room?.you === u.room?.lead ? `<button data-act="hurry">${t('Go on without the others')}</button>` : '');
-const waiting = (g: View, u: Ui) => `<p>${t('Your vote is in. Waiting for the others: {0} of {1} have voted.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}`;
+/** What you see once you are done and the others are not: who you are waiting for, and who can go on without them. */
+const waiting = (g: View, u: Ui, line = 'Your vote is in. Waiting for the others: {0} of {1} have voted.') => {
+  const lead = u.room?.members[u.room.lead]?.name;
+  return `<p>${t(line, g.voted?.length ?? 1, g.players.length)}</p>${hurry(u) || (lead ? `<p><small>${t('If someone has dropped out, {0}, the team lead, can go on without them.', esc(lead))}</small></p>` : '')}`;
+};
 
 function lobby(u: Ui) {
   const r = u.room!, host = r.you === r.lead;
@@ -162,7 +166,7 @@ function split(g: View, u: Ui) {
 function bowlStrip(g: View, u: Ui) {
   const c = cardOf(g), b = g.bowl[u.me], lane = b?.lane;
   // the strip ignores taps and fades, so the lead's button sits apart from it
-  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div>${hurry(u) ? `<div class="hurry">${hurry(u)}</div>` : ''}`;
+  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div><div class="hurry">${hurry(u) || `<span class="chip">${t('If someone has dropped out, {0}, the team lead, can go on without them.', esc(u.room?.members[u.room.lead]?.name ?? ''))}</span>`}</div>`;
   const bits = [tie(g), multi(g) && u.mode === 'pass' ? t('{0} bowls.', nameOf(g, u.me)) : '',
     t(c.options.find((o) => o.id === (g.decision ?? g.votes[u.me]))?.effect ?? (c.kind === 'plain' ? c.text : '')),
     t(lane?.ball === 'wobble' ? 'You have a wobbly ball: it swerves left and right.' : lane?.ball === 'perfect' ? 'You have a perfect ball: it steers itself towards the pins.' : ''),
@@ -188,7 +192,7 @@ function aftermath(g: View, u: Ui) {
   return `<div class="panel">${face}<h2>${multi(g) ? t('This frame') : t(mine === 1 ? '{0} pin' : '{0} pins', mine)}</h2>
     ${multi(g) ? `<p>${g.players.map((p) => `${esc(p.name)} ${g.bowl[p.id].pins}`).join(' &middot; ')}</p>` : ''}
     ${lines.map((l) => `<p>${esc(t(l))}</p>`).join('')}
-    ${u.mode === 'online' && g.ready?.includes(u.me) ? `<p>${t('Waiting for the others: {0} of {1} are ready.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}`
+    ${u.mode === 'online' && g.ready?.includes(u.me) ? waiting(g, u, 'Waiting for the others: {0} of {1} are ready.')
       : `<button class="go" data-act="next">${t(last ? 'Total it up' : 'Next frame')}</button>`}</div>`;
 }
 

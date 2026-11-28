@@ -16,6 +16,10 @@ import { burst, clearFx, drawFx, drawStains } from './stage/fx.ts';
 import { tickBoil } from './stage/ink.ts';
 import { drawLane, hitNonsense, nearScale, quirks, setQuirks, type View as Camera } from './stage/lane.ts';
 import { QUIPS, render, type Ui } from './ui.ts';
+import { registerSW } from 'virtual:pwa-register';
+
+// a phone keeps the app it saw last; when a new version arrives, reload so it never talks to the server in an old way
+registerSW({ immediate: true });
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage')!, fxCanvas = document.querySelector<HTMLCanvasElement>('#fx')!;
 const ui = document.querySelector<HTMLElement>('#ui')!, actors = document.querySelector<HTMLElement>('#actors')!;
@@ -330,6 +334,7 @@ startBoil();
 // a join link (the QR code is one) drops you straight at the team's door
 const joinId = location.pathname.match(/^\/j\/([A-Za-z0-9]{6})$/)?.[1];
 if (joinId) { history.replaceState(null, '', '/'); Object.assign(u, { screen: 'online', team: joinId.toUpperCase() }); }
+else if (net.lastTeam()) goOnline({ t: 'join', team: net.lastTeam(), name: u.name, token: net.token() }); // a reload in the middle of a team game goes straight back in
 net.serverUp().then((up) => { u.serverUp = up; if (up) void net.api('me').then((r) => { if (r.account) { signedIn(r.account); if (u.screen === 'title') paint(); } }); if (u.screen === 'title') paint(); else if (joinId && !up) { u.error = 'The game server cannot be reached.'; paint(); } });
 paint();
 requestAnimationFrame(tick);
