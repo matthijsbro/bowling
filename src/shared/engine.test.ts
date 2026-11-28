@@ -191,3 +191,46 @@ test('the lead can go on without the players who have not voted or bowled', () =
   g = step(step(step(g, { t: 'next' }), { t: 'vote', p: 'p2', option: 'A' }), { t: 'hurry' }); // a secret card settles too
   expect(g.phase).toBe('bowl');
 });
+
+test('a tied vote: the fewest pins among the tied sides decides, equal pins means luck', () => {
+  const at = (scores: number[], ...votes: OptionId[]) => {
+    const g = game(['switch'], ['Ann', 'Bo', 'Cas', 'Dirk']);
+    g.players.forEach((p, i) => (p.score = scores[i]));
+    return vote(g, ...votes);
+  };
+  let g = at([5, 3, 0, 7], 'A', 'B', 'A', 'B'); // 2-2: Cas has the fewest pins
+  expect([g.decision, g.log.at(-1)!.tie]).toEqual(['A', { name: 'Cas', luck: false }]);
+  g = step(at([5, 3, 9, 9], 'A', 'B'), { t: 'hurry' }); // 1-1 when the lead goes on: Bo decides for the two who did not vote
+  expect([g.decision, g.log.at(-1)!.tie]).toEqual(['B', { name: 'Bo', luck: false }]);
+  g = at([4, 4, 4, 4], 'A', 'B', 'B', 'B'); // a clear majority: no tie message
+  expect([g.decision, g.log.at(-1)!.tie]).toEqual(['B', undefined]);
+  const lucky = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => {
+    const h = vote(newGame(seed, ['Ann', 'Bo'], { cards: ['switch'] }), 'A', 'B');
+    return h.log.at(-1)!.tie!.luck && h.decision;
+  }));
+  expect(lucky).toEqual(new Set(['A', 'B'])); // equal pins: sometimes one, sometimes the other
+});
+
+test('online, a Split is a vote: it waits for everyone, or for the lead to go on', () => {
+  let g = vote(game(['switch', 'fatman'], ['Ann', 'Bo']), 'A', 'A');
+  g = vote(bowl(g), 'B', 'B');
+  expect(g.phase).toBe('split');
+  g = step(g, { t: 'split', way: 'shrug', p: 'p0' });
+  expect([g.phase, g.splitVotes]).toEqual(['split', { p0: 'shrug' }]); // Bo has not voted yet
+  const both = step(g, { t: 'split', way: 'explain', diff: 1, p: 'p1' }); // 1-1: a tie, decided by pins or luck
+  expect([both.phase, both.log.at(-1)!.splitTie?.name]).toEqual(['bowl', expect.any(String)]);
+  const lead = step(g, { t: 'hurry' });
+  expect([lead.phase, lead.log.at(-1)!.split, lead.penalty]).toEqual(['bowl', 'shrug', true]);
+  expect(step(g, { t: 'split', way: 'explain', diff: 99, p: 'p1' })).toBe(g); // no such reason
+});
+
+test('online, the next frame waits until everyone is ready, or for the lead to go on', () => {
+  let g = vote(game(['switch', 'fatman'], ['Ann', 'Bo']), 'A', 'A');
+  while (g.phase === 'bowl') for (const p of g.players) g = step(g, { t: 'throw', p: p.id, throw: POCKET });
+  const frame = g.frame;
+  g = step(g, { t: 'next', p: 'p0' });
+  expect([g.phase, g.ready]).toEqual(['aftermath', ['p0']]);
+  expect(step(g, { t: 'next', p: 'p0' })).toBe(g); // pressing twice counts once
+  expect(step(g, { t: 'next', p: 'p1' }).frame).toBe(frame + 1);
+  expect(step(g, { t: 'hurry' }).frame).toBe(frame + 1);
+});

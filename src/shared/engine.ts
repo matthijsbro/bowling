@@ -14,7 +14,8 @@ import type { Card, Claim, LaneMod, Option, OptionId, ScoreMod } from './types.t
 export type Stamp = { claim: Claim; text: string; frame: number; struck?: boolean; why?: boolean; covers?: Claim; old?: boolean; back?: boolean };
 export type Player = { id: string; name: string; score: number; frames: number[] };
 export type Way = 'explain' | 'takeBack' | 'shrug';
-export type FrameLog = { card: string; decision: OptionId | null; votes: Record<string, OptionId>; split?: Way; grabbers?: string[]; kept?: boolean; notes: string[] };
+export type FrameLog = { card: string; decision: OptionId | null; votes: Record<string, OptionId>; split?: Way; grabbers?: string[]; kept?: boolean; notes: string[]; tie?: Tie; splitTie?: Tie };
+export type Tie = { name: string; luck: boolean };
 type Bowl = { lane: Lane; score: ScoreMod; throws: number; pins: number };
 /** Online only: who has voted so far. The votes themselves stay hidden until everyone is in. */
 export type View = Game & { voted?: string[] };
@@ -30,6 +31,8 @@ export type Game = {
   decision: OptionId | null;
   stamps: Stamp[];
   splitAgainst: number | null;
+  ready?: string[];    // online: who has finished reading the frame's result
+  splitVotes?: Record<string, string>; // online: each player's way out of the Split, 'takeBack', 'shrug' or 'explain:<reason>'
   explained: Record<string, { diff: number; stamp: number }>;
   record: { explained: number; survived: number; takenBack: number; shrugged: number };
   penalty: boolean;    // a shrug: the next frame is a 7-10 split
@@ -44,9 +47,9 @@ export type Game = {
 };
 export type Ev =
   | { t: 'vote'; p: string; option: OptionId }
-  | { t: 'split'; way: Way; diff?: number }
+  | { t: 'split'; way: Way; diff?: number; p?: string } // with p: one player's vote; without: the group decides at once
   | { t: 'throw'; p: string; throw: Throw }
-  | { t: 'next' }
+  | { t: 'next'; p?: string } // with p: that player is ready; without: the group moves on at once
   | { t: 'hurry' }; // the lead goes on without the players who have not voted or bowled yet
 
 function rand(g: Game): number { // mulberry32
@@ -140,12 +143,17 @@ function finishFrame(g: Game) {
 const live = (g: Game, claim: Claim) => g.stamps.findIndex((s) => s.claim === claim && !s.struck);
 const lowestScorer = (g: Game) => g.players.reduce((lo, p) => (p.score < lo.score ? p : lo));
 
-function tally(g: Game): OptionId {
-  const counts = new Map<OptionId, number>();
-  for (const v of Object.values(g.votes)) counts.set(v, (counts.get(v) ?? 0) + 1);
+/** The majority. On a tie, of the players who voted for a tied choice the one with the fewest pins decides; equal pins: luck. */
+function tally<T extends string>(g: Game, votes: Record<string, T>, onTie?: (x: Tie) => void): T {
+  const counts = new Map<T, number>();
+  for (const v of Object.values(votes)) counts.set(v, (counts.get(v) ?? 0) + 1);
   const top = Math.max(...counts.values());
   const tied = [...counts].filter(([, n]) => n === top).map(([o]) => o);
-  return tied.length === 1 ? tied[0] : g.votes[lowestScorer(g).id] ?? tied[0]; // on a tie the lowest scorer decides, if they voted
+  if (tied.length === 1) return tied[0];
+  const voters = g.players.filter((p) => tied.includes(votes[p.id])), low = Math.min(...voters.map((p) => p.score));
+  const lowest = voters.filter((p) => p.score === low), by = lowest.length > 1 ? pick(g, lowest) : lowest[0];
+  onTie?.({ name: by.name, luck: lowest.length > 1 });
+  return votes[by.id];
 }
 
 /** Which standing rule, if any, this choice goes against. */
@@ -261,7 +269,7 @@ export function step(old: Game, ev: Ev): Game {
   if ((ev.t === 'vote' || ev.t === 'hurry') && g.phase === 'card') {
     if (ev.t === 'hurry') {
       if (!Object.keys(g.votes).length) return old;
-      const most = tally(g); // whoever did not vote goes with the majority of those who did
+      const most = tally(g, g.votes, (x) => (log.tie = x)); // whoever did not vote goes with the majority of those who did
       for (const p of g.players) g.votes[p.id] ??= most;
     } else {
       if (!g.players.some((p) => p.id === ev.p) || !card.options.some((o) => o.id === ev.option)) return old;
@@ -270,7 +278,7 @@ export function step(old: Game, ev: Ev): Game {
     if (Object.keys(g.votes).length < g.players.length) return g;
     log.votes = g.votes;
     if (card.kind === 'secret') { settleSecret(g, card); return g; }
-    g.decision = log.decision = tally(g);
+    g.decision = log.decision = tally(g, g.votes, (x) => (log.tie = x));
     const o = card.options.find((x) => x.id === g.decision)!;
     // a twist that tests a reason given earlier: stand by it for bumpers, or lose the reason
     const ex = card.chain ? g.explained[card.chain] : undefined;
@@ -292,15 +300,30 @@ export function step(old: Game, ev: Ev): Game {
     return g;
   }
 
-  if (ev.t === 'split' && g.phase === 'split' && g.splitAgainst !== null) {
+  if ((ev.t === 'split' || ev.t === 'hurry') && g.phase === 'split' && g.splitAgainst !== null) {
+    const ok = (way: Way, diff?: number) => way === 'takeBack' || way === 'shrug' || (way === 'explain' && !!reasonsFor(g)[diff ?? -1]);
+    let way: Way, at: number | undefined;
+    if (ev.t === 'split' && !ev.p) { if (!ok(ev.way, ev.diff)) return old; way = ev.way; at = ev.diff; }
+    else {
+      // everyone votes on the way out; whoever has not voted when the lead goes on is left out
+      const votes = (g.splitVotes ??= {});
+      if (ev.t === 'split') {
+        if (!g.players.some((p) => p.id === ev.p) || !ok(ev.way, ev.diff)) return old;
+        votes[ev.p!] = ev.way === 'explain' ? `explain:${ev.diff}` : ev.way;
+        if (Object.keys(votes).length < g.players.length) return g;
+      } else if (!Object.keys(votes).length) return old;
+      const [w, d] = tally(g, votes, (x) => (log.splitTie = x)).split(':');
+      way = w as Way; at = d === undefined ? undefined : Number(d);
+    }
+    g.splitVotes = {};
     const was = g.stamps[g.splitAgainst];
-    if (ev.way === 'explain') {
-      const diff = reasonsFor(g)[ev.diff ?? -1];
+    if (way === 'explain') {
+      const diff = reasonsFor(g)[at ?? -1];
       if (!diff) return old;
       const stamp = addStamp(g, diff.says, { why: true, covers: was.claim });
       if (card.chain && card.differences?.includes(diff)) g.explained[card.chain] = { diff: card.differences.indexOf(diff), stamp };
       g.record.explained++;
-    } else if (ev.way === 'takeBack') {
+    } else if (way === 'takeBack') {
       const flipped = opposite(was.claim);
       if (flipped && live(g, flipped) < 0) g.stamps[g.splitAgainst] = { claim: flipped, text: RULES[flipped], frame: g.frame, back: true };
       else was.struck = true;
@@ -310,7 +333,7 @@ export function step(old: Game, ev: Ev): Game {
       g.penalty = true;
       log.notes.push('Because you shrugged at the Split, next frame only the two far corner pins are set up.');
     }
-    log.split = ev.way;
+    log.split = way;
     g.splitAgainst = null;
     settle(g, card);
     return g;
@@ -335,7 +358,13 @@ export function step(old: Game, ev: Ev): Game {
     return g;
   }
 
-  if (ev.t === 'next' && g.phase === 'aftermath') {
+  if ((ev.t === 'next' || ev.t === 'hurry') && g.phase === 'aftermath') {
+    if (ev.t === 'next' && ev.p) {
+      if (!g.players.some((p) => p.id === ev.p) || g.ready?.includes(ev.p)) return old;
+      g.ready = [...(g.ready ?? []), ev.p];
+      if (g.ready.length < g.players.length) return g;
+    }
+    g.ready = [];
     g.frame++;
     // a full game without a single shrug earns an eleventh frame, with bumpers
     if (g.frame === g.cards.length && g.length === 10 && g.record.shrugged === 0 && g.cards.at(-1) !== 'bonus') g.cards = [...g.cards, 'bonus'];

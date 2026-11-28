@@ -90,6 +90,7 @@ function account(u: Ui) {
 const kick = (i: number) => `<button data-act="kick" data-i="${i}"><small>${t('Remove')}</small></button>`;
 /** Online, the lead can go on when someone is away or slow. */
 const hurry = (u: Ui) => (u.mode === 'online' && u.room?.you === u.room?.lead ? `<button data-act="hurry">${t('Go on without the others')}</button>` : '');
+const waiting = (g: View, u: Ui) => `<p>${t('Your vote is in. Waiting for the others: {0} of {1} have voted.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}`;
 
 function lobby(u: Ui) {
   const r = u.room!, host = r.you === r.lead;
@@ -119,7 +120,7 @@ function card(g: View, u: Ui) {
     ? `<p><b>${t(secret ? 'No talking. Everyone chooses in private.' : 'Talk it over. Then everyone votes in private, and the majority decides.')}</b></p>${talk}
        <button class="go" data-act="read">${t(secret ? 'Start choosing' : 'See the choices')}</button>`
     : `<button class="go" data-act="read">${t('What can I do?')}</button>`}</div>`;
-  if (u.mode === 'online' && g.votes[u.me]) return `${head}<p>${t('Your vote is in. Waiting for the others: {0} of {1} have voted.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}</div>`;
+  if (u.mode === 'online' && g.votes[u.me]) return `${head}${waiting(g, u)}</div>`;
   if (u.mode === 'pass' && !u.handed) return `${head}<p>${t('Pass the device to {0}. Nobody else looks.', `<b>${esc(nameOf(g, u.me))}</b>`)}</p>
     <button class="go" data-act="handed">${t('I am {0}', esc(nameOf(g, u.me)))}</button></div>`;
   return `${head}${many ? `<p>${t(secret ? '{0}, your choice:' : '{0}, your vote:', `<b>${esc(nameOf(g, u.me))}</b>`)}</p>${talk}` : ''}<div class="opts">${c.options.map((o) => `<button data-act="vote" data-o="${o.id}"><b>${t(o.label)}</b><small>${t(o.effect)}</small></button>`).join('')}
@@ -136,14 +137,23 @@ function earlier(g: View, s: View['stamps'][number]) {
   return t(`Earlier tonight, in {0}, ${who} chose {1}. That put this rule on the board:`, where, `<b>${t(chose?.label ?? '')}</b>`);
 }
 
+/** Only after a tied vote: who decided it, so the outcome does not look arbitrary. */
+const tie = (g: View) => {
+  const l = g.log.at(-1), x = l?.tie, y = l?.splitTie;
+  return [x ? t(x.luck ? 'The vote was tied, and the players with the fewest pins had the same number, so luck decided: {0} chose.' : 'The vote was tied, so the player with the fewest pins decided: {0}.', x.name) : '',
+    y ? t(y.luck ? 'At the Split the vote was tied, and the players with the fewest pins had the same number, so luck decided: {0} chose.' : 'At the Split the vote was tied, so the player with the fewest pins decided: {0}.', y.name) : ''].filter(Boolean).join(' ');
+};
+
 function split(g: View, u: Ui) {
   const c = cardOf(g), old = g.stamps[g.splitAgainst!], now = c.options.find((o) => o.id === g.decision)!, reasons = reasonsFor(g);
+  const online = u.mode === 'online';
+  if (online && g.splitVotes?.[u.me]) return `<div class="panel">${face}<h2 class="splitword">SPLIT!</h2>${waiting(g, u)}</div>`;
   return `<div class="panel">${face}<h2 class="splitword">SPLIT!</h2>
     <p>${earlier(g, old)} <span class="stamp ${old.why ? 'why' : ''}">${t(old.text)}</span></p>
-    <p>${t(`Now ${multi(g) ? 'the group' : 'you'} chose {0}. That goes against this rule, so the alley calls a Split.`, `<b>${t(now.label)}</b>`)}</p>${u.explaining
+    <p>${t(`Now ${multi(g) ? 'the group' : 'you'} chose {0}. That goes against this rule, so the alley calls a Split.`, `<b>${t(now.label)}</b>`)}${tie(g) ? ` ${esc(tie(g))}` : ''}</p>${u.explaining
     ? `<p>${t('Why is this case different? Pick the reason closest to yours. It becomes a rule on the board, and later choices can go against it too.')}</p><div class="opts">${reasons.map((d, i) => `<button data-act="diff" data-i="${i}"><b>${t(d.text)}</b></button>`).join('')}
        <button data-act="back"><small>${t('Back to the ways out')}</small></button></div>`
-    : `<p>${t(multi(g) ? 'Decide together what to do about it.' : 'What do you want to do about it?')}</p><div class="opts">
+    : `<p>${t(online ? 'Everyone votes on what to do about it. The majority decides.' : multi(g) ? 'Decide together what to do about it.' : 'What do you want to do about it?')}</p><div class="opts">
        ${reasons.length ? `<button data-act="explain"><b>${t('Explain the difference')}</b><small>${t('Say why the two cases are not the same. Your reason is added to the board as a new rule.')}</small></button>` : ''}
        <button data-act="way" data-w="takeBack"><b>${t('Take the earlier rule back')}</b><small>${t('The old rule is replaced by its opposite, or removed. This costs nothing.')}</small></button>
        <button data-act="way" data-w="shrug"><b>${t('Shrug')}</b><small>${t('Leave the contradiction. Both rules stay, but next frame only the two far corner pins are set up.')}</small></button></div>`}</div>`;
@@ -151,8 +161,9 @@ function split(g: View, u: Ui) {
 
 function bowlStrip(g: View, u: Ui) {
   const c = cardOf(g), b = g.bowl[u.me], lane = b?.lane;
-  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')} ${hurry(u)}</div>`;
-  const bits = [multi(g) && u.mode === 'pass' ? t('{0} bowls.', nameOf(g, u.me)) : '',
+  // the strip ignores taps and fades, so the lead's button sits apart from it
+  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div>${hurry(u) ? `<div class="hurry">${hurry(u)}</div>` : ''}`;
+  const bits = [tie(g), multi(g) && u.mode === 'pass' ? t('{0} bowls.', nameOf(g, u.me)) : '',
     t(c.options.find((o) => o.id === (g.decision ?? g.votes[u.me]))?.effect ?? (c.kind === 'plain' ? c.text : '')),
     t(lane?.ball === 'wobble' ? 'You have a wobbly ball: it swerves left and right.' : lane?.ball === 'perfect' ? 'You have a perfect ball: it steers itself towards the pins.' : ''),
     g.dry ? t('The lanes are dry, so every ball is slow.') : '', g.sloppy ? t('Timo has left the machine room, so two pins are missing from every rack.') : '', g.strikeAt < 10 ? t('{0} or more pins counts as ten.', g.strikeAt) : '',
@@ -177,7 +188,8 @@ function aftermath(g: View, u: Ui) {
   return `<div class="panel">${face}<h2>${multi(g) ? t('This frame') : t(mine === 1 ? '{0} pin' : '{0} pins', mine)}</h2>
     ${multi(g) ? `<p>${g.players.map((p) => `${esc(p.name)} ${g.bowl[p.id].pins}`).join(' &middot; ')}</p>` : ''}
     ${lines.map((l) => `<p>${esc(t(l))}</p>`).join('')}
-    <button class="go" data-act="next">${t(last ? 'Total it up' : 'Next frame')}</button></div>`;
+    ${u.mode === 'online' && g.ready?.includes(u.me) ? `<p>${t('Waiting for the others: {0} of {1} are ready.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}`
+      : `<button class="go" data-act="next">${t(last ? 'Total it up' : 'Next frame')}</button>`}</div>`;
 }
 
 function end(g: View, u: Ui) {

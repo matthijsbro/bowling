@@ -42,7 +42,7 @@ function view(g: Game, pid: string): View {
   return {
     ...g,
     votes: g.phase === 'card' ? hide(g.votes) : g.votes,
-    voted: Object.keys(g.votes),
+    voted: g.phase === 'aftermath' ? g.ready ?? [] : Object.keys(g.phase === 'split' ? g.splitVotes ?? {} : g.votes),
     log: g.phase === 'end' ? g.log : g.log.map((l) => (CARDS[l.card].kind === 'secret' ? { ...l, votes: hide(l.votes) } : l)),
   };
 }
@@ -114,8 +114,9 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
     }
     if (msg.t === 'ev' && room.game) {
       const ev = msg.ev as Ev;
-      // you can only vote and bowl as yourself; ways out of a Split and "next" belong to the whole group
+      // you can only vote, bowl and say you are ready as yourself; only the lead can go on without the others
       if ((ev?.t === 'vote' || ev?.t === 'throw') && ev.p !== `p${index}`) return;
+      if (ev?.t === 'split' || ev?.t === 'next') ev.p = `p${index}`;
       if (ev?.t === 'hurry' && !lead) return;
       const next = step(room.game, ev);
       if (next === room.game) return;

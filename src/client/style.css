@@ -84,6 +84,7 @@ button:focus-visible { outline: 3px dashed var(--red); outline-offset: 3px; }
 .thump.plain { color: var(--ink); border-color: var(--ink); text-transform: none; }
 @keyframes thump { from { scale: 3.2; opacity: 0; rotate: 14deg; } 60% { scale: .92; opacity: 1; } }
 .note { position: absolute; left: 0; right: 0; top: 46%; text-align: center; font-size: 40px; pointer-events: none !important; text-shadow: 2px 2px 0 var(--paper), -2px -2px 0 var(--paper), 2px -2px 0 var(--paper), -2px 2px 0 var(--paper); }
+.hurry { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); translate: -50% 0; font-size: 20px; }
 .strip { position: absolute; top: 52px; left: 10px; max-width: 62vw; font-size: 17px; line-height: 1.15; rotate: -1deg; pointer-events: none !important; animation: fadeaway 1s 7s forwards; }
 @keyframes fadeaway { to { opacity: 0; } }
 
