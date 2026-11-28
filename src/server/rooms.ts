@@ -11,8 +11,9 @@ import { db as open } from './db.ts';
 import { LIMITS, Window, allow, under } from './limits.ts';
 
 type Member = { token: string; name: string; user?: number; sock?: WebSocket };
+/** `kicked` holds the tokens of players the lead removed, so they cannot simply rejoin. */
 /** `rules` is what the alley remembers of this team from earlier nights. */
-type Room = { id: string; members: Member[]; game: Game | null; rules: Claim[] };
+type Room = { id: string; members: Member[]; game: Game | null; rules: Claim[]; kicked: string[] };
 
 const db = open();
 db.prepare('DELETE FROM rooms WHERE updated < ?').run(Date.now() - 30 * 86400e3); // teams untouched for a month are forgotten
@@ -24,13 +25,13 @@ const joinsPerIp = new Window('JOINS_PER_MINUTE_PER_IP', 60e3), messages = new W
 let sockets = 0;
 
 function save(r: Room) {
-  db.prepare('INSERT OR REPLACE INTO rooms VALUES (?, ?, ?)').run(r.id, JSON.stringify({ members: r.members.map(({ token, name, user }) => ({ token, name, user })), game: r.game, rules: r.rules }), Date.now());
+  db.prepare('INSERT OR REPLACE INTO rooms VALUES (?, ?, ?)').run(r.id, JSON.stringify({ members: r.members.map(({ token, name, user }) => ({ token, name, user })), game: r.game, rules: r.rules, kicked: r.kicked }), Date.now());
 }
 function load(id: string): Room | undefined {
   if (rooms.has(id)) return rooms.get(id);
   const row = db.prepare('SELECT json FROM rooms WHERE id = ?').get(id) as { json: string } | undefined;
   if (!row) return;
-  const r: Room = { id, rules: [], ...JSON.parse(row.json) };
+  const r: Room = { id, rules: [], kicked: [], ...JSON.parse(row.json) };
   rooms.set(id, r);
   return r;
 }
@@ -46,10 +47,14 @@ function view(g: Game, pid: string): View {
   };
 }
 
+/** The lead is the first player online: normally whoever made the team, so a game never waits on someone who left. */
+const leadOf = (r: Room) => r.members.findIndex((m) => m.sock);
+const KICKED = 'The lead has taken you off this team.';
+
 function broadcast(r: Room) {
   save(r);
   r.members.forEach((m, you) => m.sock?.send(JSON.stringify({
-    t: 'room', team: r.id, you, members: r.members.map((x) => ({ name: x.name, online: !!x.sock })), rules: r.rules.map((c) => RULES[c]),
+    t: 'room', team: r.id, you, lead: leadOf(r), members: r.members.map((x) => ({ name: x.name, online: !!x.sock })), rules: r.rules.map((c) => RULES[c]),
     game: r.game && view(r.game, `p${you}`),
   })));
 }
@@ -63,6 +68,7 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
   const seat = (r: Room, token: string, name: string) => {
     let m = r.members.find((x) => x.token === token);
     if (!m) {
+      if (r.kicked.includes(token)) return fail(KICKED);
       if (r.game && r.game.phase !== 'end') return fail('That team is in the middle of a game. Ask them to let you in after this one.');
       if (r.members.length >= 6) return fail('That team is full: six bowlers is the limit.');
       r.members.push((m = { token, name }));
@@ -91,7 +97,7 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
       if (!allow(Date.now(), [teamsPerIp, ip], [teamsPerHour, 'all'])) return fail('Too many new teams in a short time. Try again in a while, or join an existing team.');
       let id = '';
       do id = Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join(''); while (load(id));
-      const r: Room = { id, members: [], game: null, rules: [] };
+      const r: Room = { id, members: [], game: null, rules: [], kicked: [] };
       rooms.set(id, r);
       return seat(r, token, name);
     }
@@ -101,8 +107,8 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
       return r ? seat(r, token, name) : fail('No team with that id. Check the six characters.');
     }
     if (!room || !me) return;
-    const index = room.members.indexOf(me);
-    if (msg.t === 'start' && index === 0 && (!room.game || room.game.phase === 'end')) {
+    const index = room.members.indexOf(me), lead = index === leadOf(room), between = !room.game || room.game.phase === 'end';
+    if (msg.t === 'start' && lead && (!room.game || room.game.phase === 'end')) {
       room.game = newGame(randomInt(2 ** 31), room.members.map((m) => m.name), { length: msg.length === 10 ? 10 : 5, remembered: room.rules });
       return broadcast(room);
     }
@@ -110,6 +116,7 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
       const ev = msg.ev as Ev;
       // you can only vote and bowl as yourself; ways out of a Split and "next" belong to the whole group
       if ((ev?.t === 'vote' || ev?.t === 'throw') && ev.p !== `p${index}`) return;
+      if (ev?.t === 'hurry' && !lead) return;
       const next = step(room.game, ev);
       if (next === room.game) return;
       if (next.phase === 'end' && room.game.phase !== 'end') { // closing time: the alley notes the rules, and each account its game
@@ -120,7 +127,17 @@ export function serve(sock: WebSocket, user?: number, ip = 'unknown') {
       room.game = next; broadcast(room);
       return;
     }
-    if (msg.t === 'forget' && index === 0 && (!room.game || room.game.phase === 'end')) { room.rules = []; return broadcast(room); }
+    if (msg.t === 'forget' && lead && between) { room.rules = []; return broadcast(room); }
+    const out = Number.isInteger(msg.who) ? room.members[msg.who] : undefined;
+    if (msg.t === 'kick' && lead && between && out && out !== me) {
+      room.members = room.members.filter((m) => m !== out);
+      room.kicked.push(out.token);
+      room.game = null; // back to the lobby: the finished game numbers its players by seat, and the seats just moved
+      const s = out.sock; out.sock = undefined;
+      s?.send(JSON.stringify({ t: 'error', msg: KICKED }));
+      s?.close(1008, 'kicked'); // 1008 tells their client to stop reconnecting
+      return broadcast(room);
+    }
     if (msg.t === 'leave') sock.close();
   });
   sock.on('close', () => {

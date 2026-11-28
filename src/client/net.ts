@@ -1,9 +1,9 @@
 // The line to the server, for online play. Offline, none of this is touched.
 import type { Ev, View } from '../shared/engine.ts';
 
-export type Room = { team: string; members: { name: string; online: boolean }[]; rules: string[]; you: number; game: View | null };
+export type Room = { team: string; lead: number; members: { name: string; online: boolean }[]; rules: string[]; you: number; game: View | null };
 export type Account = { email: string; rules: string[]; games: { at: number; score: number; frames: number; mode: string; title: string }[] };
-type Out = { t: 'create' | 'join'; team?: string; name: string; token: string } | { t: 'start'; length: 5 | 10 } | { t: 'ev'; ev: Ev } | { t: 'leave' } | { t: 'forget' };
+type Out = { t: 'create' | 'join'; team?: string; name: string; token: string } | { t: 'start'; length: 5 | 10 } | { t: 'ev'; ev: Ev } | { t: 'leave' } | { t: 'forget' } | { t: 'kick'; who: number };
 
 let sock: WebSocket | null = null, rejoin: Out | null = null, wanted = false;
 let onRoom: (r: Room) => void = () => {}, onError: (msg: string) => void = () => {};

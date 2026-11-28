@@ -178,3 +178,16 @@ test('every rule a choice can go against offers at least two reasons at a Split'
   }
   for (const d of Object.values(EXCEPTIONS).flat()) expect(RULES[d.says], d.says).toBeDefined();
 });
+
+test('the lead can go on without the players who have not voted or bowled', () => {
+  const names = ['Ann', 'Bo', 'Cas'];
+  let g = game(['switch', 'twoGoodBalls'], names);
+  expect(step(g, { t: 'hurry' })).toBe(g); // nobody has voted yet: nothing to go on with
+  g = step(step(g, { t: 'vote', p: 'p1', option: 'B' }), { t: 'hurry' });
+  expect([g.decision, g.log.at(-1)!.votes]).toEqual(['B', { p0: 'B', p1: 'B', p2: 'B' }]);
+  g = step(g, { t: 'throw', p: 'p0', throw: POCKET });
+  g = step(g, { t: 'hurry' });
+  expect(g.phase).toBe('aftermath');
+  g = step(step(step(g, { t: 'next' }), { t: 'vote', p: 'p2', option: 'A' }), { t: 'hurry' }); // a secret card settles too
+  expect(g.phase).toBe('bowl');
+});

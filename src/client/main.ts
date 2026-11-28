@@ -28,7 +28,7 @@ const remembered = (): string[] => { try { return (JSON.parse(store('sd.rules') 
 
 let game: View | null = null;
 const u: Ui = {
-  screen: 'title', mode: 'solo', show: 'bowl', me: 'p0', handed: false, sliders: false, read: false, explaining: false, boardOpen: false, thump: null, note: '',
+  screen: 'title', mode: 'solo', show: 'bowl', me: 'p0', handed: false, sliders: false, read: false, explaining: false, boardOpen: false, talkFrom: 0, thump: null, note: '',
   best: Number(store('sd.best.5')) || 0, serverUp: false, room: null, qr: '', error: '', name: store('sd.name'), team: '', names: [], quip: QUIPS[Math.floor(Math.random() * QUIPS.length)],
   account: null, codeFor: '', remembered: remembered(),
 };
@@ -39,7 +39,12 @@ function paint() {
   document.documentElement.lang = lang;
   canvas.setAttribute('aria-label', t('Bowling lane. Drag back and flick to throw.'));
   setScene(u.screen !== 'game' ? TITLE : game && inScene() ? SCENES[cardOf(game).id] ?? null : null);
+  // a repaint of the same panel (someone else voted) keeps its scroll and does not slide in again
+  const key = (p: HTMLElement | null) => p && (p.dataset.k ?? p.querySelector('h2')?.textContent);
+  const was = ui.querySelector<HTMLElement>('.panel'), k = key(was), top = was?.scrollTop ?? 0;
   ui.innerHTML = render(game, u);
+  const now = ui.querySelector<HTMLElement>('.panel');
+  if (now && k && key(now) === k) { now.classList.add('still'); now.scrollTop = top; }
 }
 const jolt = () => { shake = 1; };
 
@@ -63,7 +68,7 @@ function apply(next: View) {
   if (fresh || (before.phase === 'aftermath' && next.phase !== 'aftermath')) {
     clearTimeout(beat); clearFx(); setQuirks(next.rng + next.frame);
     if (next.phase === 'card') sfx.blip();
-    Object.assign(u, { read: false, explaining: false, boardOpen: false, handed: false, thump: null, note: '', show: showFor(next), me: whoIsUp(next) });
+    Object.assign(u, { read: false, explaining: false, boardOpen: false, talkFrom: Date.now(), handed: false, thump: null, note: '', show: showFor(next), me: whoIsUp(next) });
     if (next.phase === 'end') celebrate(next);
   } else if (decided) {
     // the decision lands: the cast reacts, the rule thumps down, then the lane is yours
@@ -129,7 +134,7 @@ function goOnline(first: Parameters<typeof net.connect>[0]) {
     if (room.game) { u.screen = 'game'; if (wasLobby) game = null; apply(room.game); u.me = `p${room.you}`; }
     else { u.screen = 'lobby'; game = null; }
     paint();
-  }, (msg) => { u.error = msg; if (u.screen !== 'game') u.screen = 'online'; paint(); });
+  }, (msg) => { u.error = msg; if (u.screen !== 'game' || game?.phase === 'end') u.screen = 'online'; paint(); });
 }
 
 ui.addEventListener('click', (e) => {
@@ -184,6 +189,8 @@ ui.addEventListener('click', (e) => {
   else if (act === 'diff') return send({ t: 'split', way: 'explain', diff: Number(b.dataset.i) });
   else if (act === 'way') return send({ t: 'split', way: b.dataset.w as 'takeBack' | 'shrug' });
   else if (act === 'next') return send({ t: 'next' });
+  else if (act === 'hurry') return send({ t: 'hurry' });
+  else if (act === 'kick') return net.send({ t: 'kick', who: Number(b.dataset.i) });
   paint();
 });
 

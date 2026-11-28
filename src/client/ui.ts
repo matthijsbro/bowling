@@ -15,6 +15,7 @@ export type Ui = {
   me: string;           // the player this device is acting for right now
   handed: boolean;      // pass-and-play: that player has confirmed they are holding the device
   read: boolean; explaining: boolean; boardOpen: boolean;
+  talkFrom: number;     // when this frame's talk timer started, so it keeps running across repaints
   sliders: boolean;     // throwing with sliders instead of a flick
   thump: { text: string; cls: string } | null;
   note: string; best: number;
@@ -37,7 +38,7 @@ const lengths = (act: string) => `<button class="go" data-act="${act}" data-len=
 const back = () => `<button data-act="home"><small>${t('Back to the start')}</small></button>`;
 const mute = () => `<button class="mute" data-act="mute" aria-pressed="${isMuted()}"><small>${t(isMuted() ? 'Sound: off' : 'Sound: on')}</small></button>`;
 // each language's button is written in that language, so you can find it whichever one is showing
-const langBtn = () => `<button class="mute" data-act="lang" lang="${lang === 'nl' ? 'en' : 'nl'}"><small>${lang === 'nl' ? 'English' : 'Nederlands'}</small></button>`;
+const langBtn = () => `<button class="mute" data-act="lang" lang="${lang === 'nl' ? 'en' : 'nl'}"><span aria-hidden="true">${lang === 'nl' ? '🇬🇧' : '🇳🇱'}</span> ${lang === 'nl' ? 'English' : 'Nederlands'}</button>`;
 
 const title = (u: Ui) => `<div class="title home">
   <div><h1><span>SPLIT</span><span>DECISION</span></h1><p class="quip">${t(u.quip)}</p></div>
@@ -86,14 +87,18 @@ function account(u: Ui) {
     ${back()}</div></div>`;
 }
 
+const kick = (i: number) => `<button data-act="kick" data-i="${i}"><small>${t('Remove')}</small></button>`;
+/** Online, the lead can go on when someone is away or slow. */
+const hurry = (u: Ui) => (u.mode === 'online' && u.room?.you === u.room?.lead ? `<button data-act="hurry">${t('Go on without the others')}</button>` : '');
+
 function lobby(u: Ui) {
-  const r = u.room!, host = r.you === 0;
+  const r = u.room!, host = r.you === r.lead;
   return `<div class="title"><div class="rules">
     <h2>${t('Team {0}', r.team)}</h2><small>${t('Others join by typing this id, or by pointing their phone camera at the code.')}</small>
     <div class="qr">${u.qr}</div>
     ${r.rules.length ? `<p class="remember">${t('The alley remembers this team:')} ${r.rules.map((x) => `<span class="stamp">${esc(t(x))}</span>`).join(' ')}${host ? ` <button data-act="forgetTeam"><small>${t('Wipe the board')}</small></button>` : ''}</p>` : ''}
-    <p>${r.members.map((m, i) => `<span class="chip ${m.online ? '' : 'away'}">${esc(m.name)}${i === r.you ? t(' (you)') : ''}${m.online ? '' : t(', away')}</span>`).join(' ')}</p>
-    ${host ? (r.members.length > 1 ? lengths('startOnline') : `<p>${t('Waiting for at least one more bowler.')}</p>`) : `<p>${t('Waiting for {0} to start the game.', esc(r.members[0].name))}</p>`}
+    <p>${r.members.map((m, i) => `<span class="chip ${m.online ? '' : 'away'}">${esc(m.name)}${i === r.you ? t(' (you)') : ''}${m.online ? '' : t(', away')}</span>${host && i !== r.you ? kick(i) : ''}`).join(' ')}</p>
+    ${host ? (r.members.length > 1 ? lengths('startOnline') : `<p>${t('Waiting for at least one more bowler.')}</p>`) : `<p>${t('Waiting for {0} to start the game.', esc(r.members[r.lead]?.name ?? ''))}</p>`}
     ${back()}</div></div>`;
 }
 
@@ -107,16 +112,17 @@ function hud(g: View, u: Ui) {
 
 function card(g: View, u: Ui) {
   const c = cardOf(g), many = multi(g), secret = c.kind === 'secret';
-  const head = `<div class="panel">${face}<h2>${t(c.title)}</h2>`;
+  const head = `<div class="panel" data-k="${g.frame}${u.read}">${face}<h2>${t(c.title)}</h2>`;
+  const talk = many && !secret ? `<div class="talk"><i style="animation-delay:-${(Date.now() - u.talkFrom) / 1000}s"></i></div>` : '';
   // one thing at a time, so the panel stays small and the scene stays visible
   if (!u.read) return `${head}<p>${t(c.text)}</p>${many
-    ? `<p><b>${t(secret ? 'No talking. Everyone chooses in private.' : 'Talk it over. Then everyone votes in private, and the majority decides.')}</b></p>${secret ? '' : '<div class="talk"><i></i></div>'}
-       <button class="go" data-act="read">${t(secret ? 'Start choosing' : 'We are ready to vote')}</button>`
+    ? `<p><b>${t(secret ? 'No talking. Everyone chooses in private.' : 'Talk it over. Then everyone votes in private, and the majority decides.')}</b></p>${talk}
+       <button class="go" data-act="read">${t(secret ? 'Start choosing' : 'See the choices')}</button>`
     : `<button class="go" data-act="read">${t('What can I do?')}</button>`}</div>`;
-  if (u.mode === 'online' && g.votes[u.me]) return `${head}<p>${t('Your vote is in. Waiting for the others: {0} of {1} have voted.', g.voted?.length ?? 1, g.players.length)}</p></div>`;
+  if (u.mode === 'online' && g.votes[u.me]) return `${head}<p>${t('Your vote is in. Waiting for the others: {0} of {1} have voted.', g.voted?.length ?? 1, g.players.length)}</p>${hurry(u)}</div>`;
   if (u.mode === 'pass' && !u.handed) return `${head}<p>${t('Pass the device to {0}. Nobody else looks.', `<b>${esc(nameOf(g, u.me))}</b>`)}</p>
     <button class="go" data-act="handed">${t('I am {0}', esc(nameOf(g, u.me)))}</button></div>`;
-  return `${head}${many ? `<p>${t(secret ? '{0}, your choice:' : '{0}, your vote:', `<b>${esc(nameOf(g, u.me))}</b>`)}</p>` : ''}<div class="opts">${c.options.map((o) => `<button data-act="vote" data-o="${o.id}"><b>${t(o.label)}</b><small>${t(o.effect)}</small></button>`).join('')}
+  return `${head}${many ? `<p>${t(secret ? '{0}, your choice:' : '{0}, your vote:', `<b>${esc(nameOf(g, u.me))}</b>`)}</p>${talk}` : ''}<div class="opts">${c.options.map((o) => `<button data-act="vote" data-o="${o.id}"><b>${t(o.label)}</b><small>${t(o.effect)}</small></button>`).join('')}
     <button data-act="unread"><small>${t('Read the problem again')}</small></button></div></div>`;
 }
 
@@ -145,7 +151,7 @@ function split(g: View, u: Ui) {
 
 function bowlStrip(g: View, u: Ui) {
   const c = cardOf(g), b = g.bowl[u.me], lane = b?.lane;
-  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')}</div>`;
+  if (u.mode === 'online' && b && frameDone(b)) return `<div class="chip strip">${t('Waiting for the others to finish bowling.')} ${hurry(u)}</div>`;
   const bits = [multi(g) && u.mode === 'pass' ? t('{0} bowls.', nameOf(g, u.me)) : '',
     t(c.options.find((o) => o.id === (g.decision ?? g.votes[u.me]))?.effect ?? (c.kind === 'plain' ? c.text : '')),
     t(lane?.ball === 'wobble' ? 'You have a wobbly ball: it swerves left and right.' : lane?.ball === 'perfect' ? 'You have a perfect ball: it steers itself towards the pins.' : ''),
@@ -177,7 +183,8 @@ function aftermath(g: View, u: Ui) {
 function end(g: View, u: Ui) {
   const s = summary(g), r = s.record, ranked = [...s.receipts].sort((a, b) => b.score - a.score);
   const again = u.mode === 'solo' ? lengths('start') : u.mode === 'pass' ? lengths('startPass')
-    : u.room?.you === 0 ? lengths('startOnline') : `<p>${t('Waiting for {0} to start another game.', esc(u.room?.members[0].name ?? t('the host')))}</p>`;
+    : u.room?.you === u.room?.lead ? `<p>${u.room!.members.map((m, i) => i === u.room!.you ? '' : `<span class="chip">${esc(m.name)}</span>${kick(i)}`).join(' ')}</p>${lengths('startOnline')}`
+    : `<p>${t('Waiting for {0} to start another game.', esc(u.room?.members[u.room.lead]?.name ?? t('the host')))}</p>`;
   return `<div class="end"><div><h1>${t('Closing time')}</h1>
     ${multi(g) ? `<p class="big">${t("The night's winner: {0}", esc(ranked[0].name))}</p>${ranked.map((p) => `<p><b>${esc(p.name)}</b> ${t('{0} pins', p.score)} &nbsp;<small style="display:inline">${p.frames.join(' + ')}</small></p>`).join('')}`
       : `<p class="big">${t('{0} pins', ranked[0].score)}</p><p>${ranked[0].frames.join(' + ')}${g.length === 5 && u.best && ranked[0].score >= u.best ? ` &mdash; ${t('a new best.')}` : ''}</p>`}

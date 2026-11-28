@@ -46,7 +46,8 @@ export type Ev =
   | { t: 'vote'; p: string; option: OptionId }
   | { t: 'split'; way: Way; diff?: number }
   | { t: 'throw'; p: string; throw: Throw }
-  | { t: 'next' };
+  | { t: 'next' }
+  | { t: 'hurry' }; // the lead goes on without the players who have not voted or bowled yet
 
 function rand(g: Game): number { // mulberry32
   let t = (g.rng += 0x6d2b79f5);
@@ -144,7 +145,7 @@ function tally(g: Game): OptionId {
   for (const v of Object.values(g.votes)) counts.set(v, (counts.get(v) ?? 0) + 1);
   const top = Math.max(...counts.values());
   const tied = [...counts].filter(([, n]) => n === top).map(([o]) => o);
-  return tied.length === 1 ? tied[0] : g.votes[lowestScorer(g).id]; // on a tie the lowest scorer decides
+  return tied.length === 1 ? tied[0] : g.votes[lowestScorer(g).id] ?? tied[0]; // on a tie the lowest scorer decides, if they voted
 }
 
 /** Which standing rule, if any, this choice goes against. */
@@ -257,9 +258,15 @@ function settleSecret(g: Game, card: Card) {
 export function step(old: Game, ev: Ev): Game {
   const g = structuredClone(old), card = cardOf(g), log = g.log.at(-1)!;
 
-  if (ev.t === 'vote' && g.phase === 'card') {
-    if (!g.players.some((p) => p.id === ev.p) || !card.options.some((o) => o.id === ev.option)) return old;
-    g.votes[ev.p] = ev.option;
+  if ((ev.t === 'vote' || ev.t === 'hurry') && g.phase === 'card') {
+    if (ev.t === 'hurry') {
+      if (!Object.keys(g.votes).length) return old;
+      const most = tally(g); // whoever did not vote goes with the majority of those who did
+      for (const p of g.players) g.votes[p.id] ??= most;
+    } else {
+      if (!g.players.some((p) => p.id === ev.p) || !card.options.some((o) => o.id === ev.option)) return old;
+      g.votes[ev.p] = ev.option;
+    }
     if (Object.keys(g.votes).length < g.players.length) return g;
     log.votes = g.votes;
     if (card.kind === 'secret') { settleSecret(g, card); return g; }
@@ -319,6 +326,12 @@ export function step(old: Game, ev: Ev): Game {
     b.lane.standing = r.standing;
     if (r.fatmanHit) b.lane.props = b.lane.props?.filter((p) => p.kind !== 'fatman');
     if (Object.values(g.bowl).every(frameDone)) finishFrame(g);
+    return g;
+  }
+
+  if (ev.t === 'hurry' && g.phase === 'bowl') {
+    for (const b of Object.values(g.bowl)) if (!frameDone(b)) b.throws = 2; // they keep the pins they already knocked down
+    finishFrame(g);
     return g;
   }
 
